@@ -28,6 +28,8 @@ jobs:
           severity: HIGH,CRITICAL
           exit-code: "1"
           trivyignores: terraform/.trivyignore
+          # Example code bundled with downloaded modules is never deployed.
+          skip-dirs: terraform/.terraform/modules/eks/examples,terraform/.terraform/modules/vpc/examples
 
   gitops:
     runs-on: ubuntu-latest

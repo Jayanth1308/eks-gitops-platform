@@ -1,1 +1,17 @@
-# Trivy findings accepted on purpose, with the reason.
+# Trivy findings accepted on purpose, with the reason. Review when the
+# reason stops being true.
+
+# AWS-0040 Public cluster access is enabled.
+# The API endpoint is public so the cluster can be reached from a laptop
+# without a VPN or bastion, but only from api_allowed_cidrs; a validation in
+# variables.tf rejects 0.0.0.0/0. For a shared or long-lived cluster, turn
+# public access off and use a VPN or SSM bastion.
+AWS-0040
+AVD-AWS-0040
+
+# AWS-0104 Security group rule allows unrestricted egress.
+# Nodes pull images (ECR, Docker Hub, ghcr.io, Helm repos) and call AWS APIs
+# through the NAT gateway. Narrowing egress needs VPC endpoints plus an
+# egress proxy or firewall, which is out of scope for this demo.
+AWS-0104
+AVD-AWS-0104
