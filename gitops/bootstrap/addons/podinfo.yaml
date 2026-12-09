@@ -1,0 +1,55 @@
+# Sample workload: runs in the "apps" namespace, where the admission policies
+# are enforced. On AWS it gets an internet-facing ALB through the AWS Load
+# Balancer Controller; on kind it stays ClusterIP.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: podinfo
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - clusters:
+        selector:
+          matchLabels:
+            enable_podinfo: "true"
+  template:
+    metadata:
+      name: "podinfo-{{.name}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://stefanprodan.github.io/podinfo
+        chart: podinfo
+        targetRevision: 7.0.0
+        helm:
+          releaseName: podinfo
+          values: |
+            replicaCount: 2
+            resources:
+              requests: { cpu: 10m, memory: 32Mi }
+              limits: { memory: 64Mi }
+            serviceMonitor:
+              enabled: true
+            ingress:
+              enabled: {{ eq (index .metadata.labels "environment") "aws" }}
+              className: alb
+              annotations:
+                alb.ingress.kubernetes.io/scheme: internet-facing
+                alb.ingress.kubernetes.io/target-type: ip
+                alb.ingress.kubernetes.io/healthcheck-path: /readyz
+              hosts:
+                - paths:
+                    - path: /
+                      pathType: Prefix
+      destination:
+        server: "{{.server}}"
+        namespace: apps
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions: [CreateNamespace=true]
+        managedNamespaceMetadata:
+          labels:
+            platform.gitops/policy: enforce
+        retry: { limit: 10, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

@@ -1,0 +1,65 @@
+# Baseline rules for application workloads, as native Kubernetes
+# ValidatingAdmissionPolicies (GA since 1.30): no controller to run or
+# upgrade, evaluated by the API server itself.
+#
+# Enforced only in namespaces labelled platform.gitops/policy=enforce, so
+# platform components (monitoring, kube-system) are not blocked by rules
+# meant for application teams.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: workload-baseline
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+      - apiGroups: ["apps"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["deployments", "statefulsets", "daemonsets"]
+  variables:
+    - name: podSpec
+      expression: "object.kind == 'Pod' ? object.spec : object.spec.template.spec"
+    - name: containers
+      expression: "variables.podSpec.containers"
+  validations:
+    - expression: >-
+        variables.containers.all(c,
+          c.image.matches('^.+(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}|@sha256:[a-f0-9]{64})$')
+          && !c.image.endsWith(':latest'))
+      message: "image-tag: every container image needs a pinned tag or digest, not :latest or no tag."
+      reason: Invalid
+    - expression: >-
+        variables.containers.all(c,
+          has(c.resources) && has(c.resources.requests)
+          && 'cpu' in c.resources.requests && 'memory' in c.resources.requests
+          && has(c.resources.limits) && 'memory' in c.resources.limits)
+      message: "resources: every container needs cpu and memory requests and a memory limit."
+      reason: Invalid
+    - expression: "variables.containers.all(c, has(c.readinessProbe))"
+      message: "readiness: every container needs a readinessProbe so rollouts wait for it."
+      reason: Invalid
+    - expression: >-
+        variables.containers.all(c,
+          !has(c.securityContext) || !has(c.securityContext.privileged)
+          || c.securityContext.privileged == false)
+        && !(has(variables.podSpec.hostNetwork) && variables.podSpec.hostNetwork)
+        && !(has(variables.podSpec.hostPID) && variables.podSpec.hostPID)
+      message: "privileged: privileged containers, hostNetwork and hostPID are not allowed."
+      reason: Forbidden
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: workload-baseline
+spec:
+  policyName: workload-baseline
+  validationActions: ["Deny"]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        platform.gitops/policy: enforce

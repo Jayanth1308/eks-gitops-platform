@@ -1,0 +1,59 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - clusters:
+        selector:
+          matchLabels:
+            enable_kube_prometheus_stack: "true"
+  template:
+    metadata:
+      name: "kube-prometheus-stack-{{.name}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://prometheus-community.github.io/helm-charts
+        chart: kube-prometheus-stack
+        targetRevision: 94.6.0
+        helm:
+          releaseName: kps
+          valuesObject:
+            # Managed control planes (EKS) do not expose these to scrapes.
+            kubeControllerManager: { enabled: false }
+            kubeScheduler: { enabled: false }
+            kubeEtcd: { enabled: false }
+            kubeProxy: { enabled: false }
+            prometheus:
+              prometheusSpec:
+                retention: 2d
+                # Pick up ServiceMonitors and rules from every namespace.
+                serviceMonitorSelectorNilUsesHelmValues: false
+                ruleSelectorNilUsesHelmValues: false
+                podMonitorSelectorNilUsesHelmValues: false
+                resources:
+                  requests: { cpu: 100m, memory: 512Mi }
+                  limits: { memory: 1Gi }
+            alertmanager:
+              alertmanagerSpec:
+                resources:
+                  requests: { cpu: 10m, memory: 32Mi }
+                  limits: { memory: 128Mi }
+            grafana:
+              resources:
+                requests: { cpu: 50m, memory: 128Mi }
+                limits: { memory: 256Mi }
+      destination:
+        server: "{{.server}}"
+        namespace: monitoring
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions:
+          - CreateNamespace=true
+          # The operator CRDs are too large for client-side apply annotations.
+          - ServerSideApply=true
+        retry: { limit: 10, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

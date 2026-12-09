@@ -1,0 +1,27 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: policies
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - clusters:
+        selector:
+          matchLabels:
+            enable_policies: "true"
+  template:
+    metadata:
+      name: "policies-{{.name}}"
+    spec:
+      project: default
+      source:
+        repoURL: '{{index .metadata.annotations "addons_repo_url"}}'
+        targetRevision: '{{index .metadata.annotations "addons_repo_revision"}}'
+        path: gitops/policies
+      destination:
+        server: "{{.server}}"
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

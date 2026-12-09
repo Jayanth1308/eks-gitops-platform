@@ -1,0 +1,35 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: metrics-server
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - clusters:
+        selector:
+          matchLabels:
+            enable_metrics_server: "true"
+  template:
+    metadata:
+      name: "metrics-server-{{.name}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://kubernetes-sigs.github.io/metrics-server
+        chart: metrics-server
+        targetRevision: 3.14.0
+        helm:
+          releaseName: metrics-server
+          values: |
+            {{- if eq (index .metadata.labels "environment") "kind" }}
+            # kind kubelets serve self-signed certificates.
+            args: ["--kubelet-insecure-tls"]
+            {{- end }}
+      destination:
+        server: "{{.server}}"
+        namespace: kube-system
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

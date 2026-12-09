@@ -1,0 +1,40 @@
+# AWS only: selected by the label Terraform puts on the EKS cluster secret.
+# IAM comes from EKS Pod Identity (terraform/main.tf), bound to this
+# service account, so the chart needs no role annotation or keys.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: aws-load-balancer-controller
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - clusters:
+        selector:
+          matchLabels:
+            enable_aws_load_balancer_controller: "true"
+  template:
+    metadata:
+      name: "aws-load-balancer-controller-{{.name}}"
+    spec:
+      project: default
+      source:
+        repoURL: https://aws.github.io/eks-charts
+        chart: aws-load-balancer-controller
+        targetRevision: 3.7.1
+        helm:
+          releaseName: aws-load-balancer-controller
+          valuesObject:
+            clusterName: '{{index .metadata.annotations "cluster_name"}}'
+            region: '{{index .metadata.annotations "aws_region"}}'
+            vpcId: '{{index .metadata.annotations "aws_vpc_id"}}'
+            replicaCount: 1
+            serviceAccount:
+              name: aws-load-balancer-controller
+      destination:
+        server: "{{.server}}"
+        namespace: kube-system
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        retry: { limit: 10, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }
