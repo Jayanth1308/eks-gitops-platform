@@ -1,0 +1,78 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v4
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false -input=false
+      - run: terraform validate
+      - name: trivy misconfiguration scan
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          scan-type: config
+          scan-ref: terraform
+          severity: HIGH,CRITICAL
+          exit-code: "1"
+          trivyignores: terraform/.trivyignore
+
+  gitops:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - run: helm lint gitops/charts/aws-secret-store --set region=ap-south-1
+      - run: pip install pyyaml
+      - name: every pinned chart version exists
+        run: |
+          set -euo pipefail
+          for f in gitops/bootstrap/addons/*.yaml; do
+            python3 - "$f" <<'PY' | while read -r repo chart ver; do
+          import sys, yaml
+          for doc in yaml.safe_load_all(open(sys.argv[1])):
+              spec = doc["spec"]["template"]["spec"]
+              for s in spec.get("sources") or [spec["source"]]:
+                  if "chart" in s:
+                      print(s["repoURL"], s["chart"], s["targetRevision"])
+          PY
+              helm show chart --repo "$repo" "$chart" --version "$ver" > /dev/null
+              echo "ok $chart $ver"
+            done
+          done
+
+  kind-e2e:
+    needs: [gitops]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+      - uses: helm/kind-action@v1
+      - name: Argo CD syncs every add-on for this commit
+        run: scripts/kind-e2e.sh "${{ github.sha }}"
+      - name: admission policies
+        run: scripts/policy-test.sh
+      - name: metrics-server serves node metrics
+        run: |
+          for i in $(seq 1 20); do kubectl top nodes && exit 0; sleep 6; done; exit 1
+      - name: podinfo answers through its Service
+        run: |
+          kubectl -n apps port-forward svc/podinfo 9898:9898 >/dev/null 2>&1 &
+          sleep 3
+          curl -fsS localhost:9898/readyz && curl -fsS localhost:9898/version
+      - if: failure()
+        run: |
+          kubectl get pods -A
+          kubectl -n argocd get applications.argoproj.io
